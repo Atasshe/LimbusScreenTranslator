@@ -20,7 +20,7 @@ internal data class ScreenTextPair(
 internal object ScreenTextPacks {
     private const val MAX_JSON_BYTES = 4L * 1024 * 1024
     private val json = Json { isLenient = true }
-    private val token = Regex("""\[([A-Za-z][A-Za-z0-9_]{1,64})]""")
+    private val token = Regex("""\[([A-Za-z][A-Za-z0-9_]{1,64})\]""")
     private val sprite = Regex("""<sprite\b[^>]*>""", RegexOption.IGNORE_CASE)
     private val textFields = setOf(
         "content", "name", "nameWithTitle", "title", "subtitle", "desc", "description",

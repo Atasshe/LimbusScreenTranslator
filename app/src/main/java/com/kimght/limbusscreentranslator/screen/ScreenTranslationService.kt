@@ -18,6 +18,7 @@ import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
+import android.util.Log
 import android.view.Display
 import android.view.Gravity
 import android.view.WindowManager
@@ -148,7 +149,12 @@ internal class ScreenTranslationService : Service() {
                 throw e
             } catch (_: ScreenPackNeedsUpdate) {
                 fail(R.string.screen_update_pack)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.e(TAG, "Could not load screen translation index", e)
+                fail(R.string.screen_pack_failed)
+            } catch (e: LinkageError) {
+                // Static initialization failures (including regex compilation) bypass Exception.
+                Log.e(TAG, "Could not initialize screen translation index", e)
                 fail(R.string.screen_pack_failed)
             }
         }
@@ -232,6 +238,7 @@ internal class ScreenTranslationService : Service() {
     }
 
     companion object {
+        private const val TAG = "ScreenTranslation"
         private const val CHANNEL_ID = "screen_translation"
         private const val NOTIFICATION_ID = 0x10C
         private const val CONSENT = "projection_consent"

@@ -5,7 +5,8 @@ import java.util.Locale
 import kotlin.math.abs
 
 private val numbers = Regex("[+-]?[0-9]+%?")
-private val placeholders = Regex("""\{([0-9]{1,2})}""")
+// Escape both literal braces: Android uses ICU, which rejects an unmatched closing brace.
+private val placeholders = Regex("""\{([0-9]{1,2})\}""")
 private val combiningMarks = Regex("\\p{M}+")
 
 private fun unaccent(value: String): String =
