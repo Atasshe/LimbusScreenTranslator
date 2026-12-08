@@ -25,7 +25,7 @@ internal fun screenTextKey(value: String): String {
 }
 
 internal class ScreenTextIndex(pairs: List<ScreenTextPair>) {
-    internal data class Match(val translation: String, val score: Double, val changed: Boolean)
+    internal data class Match(val translation: String, val score: Double, val changed: Boolean, val record: String)
     private data class Hit(val pair: ScreenTextPair, val translation: String, val score: Double)
     private data class Template(
         val pair: ScreenTextPair, val prefix: String, val pattern: Regex, val ids: List<String>,
@@ -82,6 +82,19 @@ internal class ScreenTextIndex(pairs: List<ScreenTextPair>) {
         // Generic words are poor anchors for names and descriptions.
         return candidates.mapTo(linkedSetOf()) { it.record }
             .takeIf { it.size <= 24 }.orEmpty()
+    }
+
+    // A detached blinking story glyph can be read as a letter or digit.
+    // Accept removal only if the remaining complete sentence exists in a story pack.
+    fun matchStoryTail(text: String, anchors: Set<String>): Match? {
+        val trimmed = STORY_TAIL.matchEntire(text.trim())?.groupValues?.get(1) ?: return null
+        return matchStoryExact(trimmed, anchors)
+    }
+
+    fun matchStoryExact(text: String, anchors: Set<String>): Match? {
+        val candidates = exactCandidates(screenTextKey(text), text).orEmpty()
+            .filter { it.record.startsWith("storydata/", ignoreCase = true) }
+        return choose(candidates.map { Hit(it, it.translated, 1.0) }, anchors)
     }
 
     fun match(text: String, anchors: Set<String>): Match? {
@@ -177,7 +190,7 @@ internal class ScreenTextIndex(pairs: List<ScreenTextPair>) {
         }
         if (conflicting != null && rank(winner) - rank(conflicting) < 0.035) return null
         val changed = !winner.translation.trim().equals(winner.pair.english.trim(), ignoreCase = true)
-        return Match(winner.translation, winner.score, changed)
+        return Match(winner.translation, winner.score, changed, winner.pair.record)
     }
 
     private fun template(pair: ScreenTextPair): Template? {
@@ -230,6 +243,7 @@ internal class ScreenTextIndex(pairs: List<ScreenTextPair>) {
     }
 
     private companion object {
+        val STORY_TAIL = Regex("""(?s)(.+[.!?…>])\s+[^\s]{1,3}""")
         const val TEMPLATE_PREFIX_LENGTH = 6
         const val FRAGMENT_LENGTH = 6
         const val MIN_FUZZY_LENGTH = 12

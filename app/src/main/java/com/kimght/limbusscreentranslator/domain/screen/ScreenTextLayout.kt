@@ -27,18 +27,27 @@ internal data class ScreenReplacement(
     val bounds: ScreenRect,
     val sourceLines: Int,
     val centered: Boolean,
+    val rightAligned: Boolean = false,
+    val story: Boolean = false,
+    val fontHeight: Float? = null,
+    val lightBackground: Boolean = false,
 )
 
 internal object ScreenTextLayout {
     private data class Region(val lines: List<ScreenOcrLine>) {
         val text: String = lines.joinToString(" ") { it.text }
         val bounds: ScreenRect = lines.map { it.bounds }.reduce(ScreenRect::union)
-        val centered: Boolean = lines.size == 1 || lines.all {
-            abs(it.bounds.centerX - bounds.centerX) < bounds.height * 0.8
-        }
+        private val leftSpread = lines.maxOf { it.bounds.left } - lines.minOf { it.bounds.left }
+        private val rightSpread = lines.maxOf { it.bounds.right } - lines.minOf { it.bounds.right }
+        private val centerSpread = lines.maxOf { it.bounds.centerX } - lines.minOf { it.bounds.centerX }
+        val centered = lines.size == 1 || (centerSpread < leftSpread && centerSpread < rightSpread)
+        val rightAligned = lines.size > 1 && !centered && rightSpread < leftSpread
+        val fontHeight = lines.map { it.bounds.height }.sorted()[lines.size / 2].toFloat()
     }
 
-    fun translate(lines: List<ScreenOcrLine>, index: ScreenTextIndex): List<ScreenReplacement> {
+    fun translate(
+        lines: List<ScreenOcrLine>, index: ScreenTextIndex, frameWidth: Int = 0, frameHeight: Int = 0,
+    ): List<ScreenReplacement> {
         val visible = lines.asSequence()
             .filter {
                 it.bounds.width > 0 && it.bounds.height > 4 && it.text.length >= 2 &&
@@ -60,7 +69,12 @@ internal object ScreenTextLayout {
                 .filter { (bounds, otherKey, _) -> otherKey != key && nearby(bounds, region.bounds) }
                 .flatMap { (_, _, records) -> records.asSequence() }
                 .toSet()
-            val match = index.match(region.text, nearRecords) ?: return@mapNotNull null
+            val inStory = storyBox(region.bounds, frameWidth, frameHeight) != null
+            val storyExact = if (inStory) index.matchStoryExact(region.text, nearRecords) else null
+            val ordinary = storyExact ?: index.match(region.text, nearRecords)
+            val match = (if (inStory && ordinary?.score != 1.0)
+                index.matchStoryTail(region.text, nearRecords) else null)
+                ?: ordinary ?: return@mapNotNull null
             if (!match.changed) return@mapNotNull null
             region to match
         }.sortedWith(
@@ -72,12 +86,42 @@ internal object ScreenTextLayout {
         val replacements = mutableListOf<ScreenReplacement>()
         for ((region, match) in matches) {
             if (replacements.none { it.bounds.overlaps(region.bounds) }) {
+                val story = if (match.record.startsWith("storydata/", ignoreCase = true)) {
+                    storyBox(region.bounds, frameWidth, frameHeight)?.takeUnless { panel ->
+                        // Do not erase a second, unrecognized line just to translate a fragment.
+                        visible.any { line ->
+                            panel.overlaps(line.bounds) && !region.bounds.overlaps(line.bounds) &&
+                                screenTextKey(line.text).length >= 8
+                        }
+                    }
+                } else null
+                val bounds = story ?: region.bounds
+                if (replacements.any { it.bounds.overlaps(bounds) }) continue
                 replacements += ScreenReplacement(
-                    match.translation, region.bounds, region.lines.size, region.centered,
+                    match.translation, bounds, if (story != null) 1 else region.lines.size,
+                    centered = story == null && region.centered,
+                    rightAligned = story == null && region.rightAligned,
+                    story = story != null,
+                    fontHeight = if (story != null) frameHeight * 0.031f else region.fontHeight,
                 )
             }
         }
         return replacements
+    }
+
+    // A dialogue uses a left-aligned panel, not the changing width of the OCR line.
+    // The fixed rectangle also covers the animated next-line indicator.
+    private fun storyBox(source: ScreenRect, width: Int, height: Int): ScreenRect? {
+        if (width <= 0 || height <= 0 || width < height * 1.5) return null
+        val box = ScreenRect(
+            (width * .19).toInt(), (height * .805).toInt(),
+            (width * .91).toInt(), (height * .935).toInt(),
+        )
+        if (source.left !in box.left..(width * .265).toInt() ||
+            source.top !in box.top..(height * .87).toInt() ||
+            source.right > box.right || source.bottom > box.bottom
+        ) return null
+        return box
     }
 
     private fun nearby(a: ScreenRect, b: ScreenRect): Boolean {
@@ -88,32 +132,39 @@ internal object ScreenTextLayout {
     }
 
     private fun joinFragments(lines: List<ScreenOcrLine>): List<ScreenOcrLine> {
-        val rows = lines.toMutableList()
-        for (start in rows.indices) {
-            var current = rows[start]
+        val pending = lines.toMutableList()
+        val rows = mutableListOf<ScreenOcrLine>()
+        while (pending.isNotEmpty()) {
+            val first = pending.first()
+            // OCR can give the right-hand fragment a slightly higher Y than the left.
+            val start = pending.filter {
+                abs(it.bounds.centerY - first.bounds.centerY) <=
+                    minOf(it.bounds.height, first.bounds.height) * .65
+            }.minByOrNull { it.bounds.left } ?: first
+            pending.remove(start)
+            var current = start
             while (true) {
                 val a = current.bounds
-                val next = rows.indices.filter { it > start }.filter { index ->
-                    val b = rows[index].bounds
+                val next = pending.filter {
+                    val b = it.bounds
                     val unit = minOf(a.height, b.height)
-                    b.left - a.right in -unit..(unit * 1.7).toInt() &&
-                        abs(a.centerY - b.centerY) <= unit * 0.65
-                }.minByOrNull { rows[it].bounds.left } ?: break
-                val fragment = rows.removeAt(next)
-                current = ScreenOcrLine(current.text + " " + fragment.text, a.union(fragment.bounds))
-                rows[start] = current
+                    b.left > a.left && b.right > a.right &&
+                        b.left - a.right in -(unit / 3)..(unit * 1.7).toInt() &&
+                        abs(a.centerY - b.centerY) <= unit * .65
+                }.minByOrNull { it.bounds.left } ?: break
+                pending.remove(next)
+                current = ScreenOcrLine(current.text + " " + next.text, a.union(next.bounds))
             }
-            // The list shrinks when fragments are joined.
-            if (start >= rows.lastIndex) break
+            rows += current
         }
-        return rows
+        return rows.sortedWith(compareBy({ it.bounds.top }, { it.bounds.left }))
     }
 
     private fun regions(lines: List<ScreenOcrLine>): List<Region> = buildList {
         for (line in lines) {
             val group = mutableListOf(line)
             add(Region(group.toList()))
-            while (group.size < 5) {
+            while (group.size < 7) {
                 val current = group.last().bounds
                 val next = lines.filter { follows(current, it.bounds) }
                     .minByOrNull { it.bounds.top } ?: break
@@ -129,6 +180,6 @@ internal object ScreenTextLayout {
         if (dy < unit * 0.58 || dy > unit * 2.7) return false
         val overlap = minOf(a.right, b.right) - maxOf(a.left, b.left)
         return overlap >= minOf(a.width, b.width) * 0.56 &&
-            (abs(a.left - b.left) <= unit * 2.2 || abs(a.centerX - b.centerX) <= unit * 2.4)
+            (abs(a.left - b.left) <= unit * 2.2 || abs(a.centerX - b.centerX) <= unit * 2.4 || abs(a.right - b.right) <= unit * 2.2)
     }
 }

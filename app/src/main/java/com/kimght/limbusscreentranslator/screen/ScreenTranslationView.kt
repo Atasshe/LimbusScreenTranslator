@@ -14,9 +14,10 @@ import com.kimght.limbusscreentranslator.domain.screen.ScreenReplacement
 import kotlin.math.floor
 
 internal class ScreenTranslationView(context: Context) : View(context) {
-    private data class Label(val box: RectF, val layout: StaticLayout)
+    private data class Label(val box: RectF, val layout: StaticLayout, val light: Boolean, val story: Boolean)
 
     private val background = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xff140f0c.toInt() }
+    private val lightBackground = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xffe1cbaa.toInt() }
     private var labels: List<Label> = emptyList()
     private var frame: ScreenTranslationFrame? = null
     private var target: Rect? = null
@@ -46,11 +47,11 @@ internal class ScreenTranslationView(context: Context) : View(context) {
         canvas.save()
         canvas.translate(area.left.toFloat(), area.top.toFloat())
         canvas.scale(area.width().toFloat() / current.width, area.height().toFloat() / current.height)
-        for ((box, text) in labels) {
-            canvas.drawRoundRect(box, 2f, 2f, background)
+        for ((box, text, light, story) in labels) {
+            canvas.drawRoundRect(box, 2f, 2f, if (light) lightBackground else background)
             canvas.save()
             canvas.clipRect(box)
-            canvas.translate(box.left + HORIZONTAL_PADDING, box.centerY() - text.height / 2f)
+            canvas.translate(box.left + HORIZONTAL_PADDING, if (story) box.top + current.height * .011f else box.centerY() - text.height / 2f)
             text.draw(canvas)
             canvas.restore()
         }
@@ -68,15 +69,20 @@ internal class ScreenTranslationView(context: Context) : View(context) {
         val availableWidth = floor(box.width() - 2 * HORIZONTAL_PADDING).toInt()
         if (availableWidth < 10 || box.height() < 8) return null
         val text = value.text.replace(Regex("""\s+"""), " ").trim()
-        val estimatedSize = box.height() / value.sourceLines
+        val estimatedSize = value.fontHeight ?: box.height() / value.sourceLines
+        val availableHeight = box.height() - if (value.story) frameHeight * .014f else 0f
         val minSize = maxOf(7f, estimatedSize * 0.45f)
         fun layout(size: Float): StaticLayout {
             val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = 0xfff9e8c9.toInt()
+                color = if (value.lightBackground) 0xff211810.toInt() else 0xfff9e8c9.toInt()
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 textSize = size
             }
-            val alignment = if (value.centered) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL
+            val alignment = when {
+                value.rightAligned -> Layout.Alignment.ALIGN_OPPOSITE
+                value.centered -> Layout.Alignment.ALIGN_CENTER
+                else -> Layout.Alignment.ALIGN_NORMAL
+            }
             return StaticLayout.Builder.obtain(text, 0, text.length, textPaint, availableWidth)
                 .setAlignment(alignment)
                 .setIncludePad(false)
@@ -85,20 +91,20 @@ internal class ScreenTranslationView(context: Context) : View(context) {
 
         var best = layout(minSize)
         // Leave the source visible when a replacement would become illegible.
-        if (best.height > box.height()) return null
+        if (best.height > availableHeight) return null
         var low = minSize
         var high = maxOf(minSize, estimatedSize * 0.92f)
         repeat(6) {
             val mid = (low + high) / 2
             val attempt = layout(mid)
-            if (attempt.height <= box.height()) {
+            if (attempt.height <= availableHeight) {
                 best = attempt
                 low = mid
             } else {
                 high = mid
             }
         }
-        return Label(box, best)
+        return Label(box, best, value.lightBackground, value.story)
     }
 
     private companion object {

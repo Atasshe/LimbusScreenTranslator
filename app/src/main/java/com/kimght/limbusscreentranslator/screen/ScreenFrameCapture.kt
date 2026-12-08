@@ -1,6 +1,7 @@
 package com.kimght.limbusscreentranslator.screen
 
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
@@ -167,7 +168,13 @@ internal class ScreenFrameCapture(
                                 return@addOnCompleteListener
                             }
                             val visibleText = ocrLines(task.result)
-                            val replacements = ScreenTextLayout.translate(visibleText, dictionary)
+                            val replacements = ScreenTextLayout.translate(
+                                visibleText, dictionary, bitmap.width, bitmap.height,
+                            ).map { replacement ->
+                                if (replacement.story) replacement else replacement.copy(
+                                    lightBackground = isLightBackground(bitmap, replacement.bounds),
+                                )
+                            }
                             val frame = ScreenTranslationFrame(
                                 owner.reader.width, owner.reader.height, owner.width, owner.height, replacements,
                             )
@@ -192,10 +199,15 @@ internal class ScreenFrameCapture(
         for (block in text.textBlocks) {
             for (line in block.lines) {
                 val bounds = line.boundingBox ?: continue
-                add(ScreenOcrLine(line.text, bounds.asScreenRect()))
+                val words = line.elements
+                // Prefer actual recognized word bounds to the broader ML Kit line rectangle.
+                val wordBoxes = words.mapNotNull { it.boundingBox }
+                val textBounds = if (wordBoxes.isNotEmpty() && wordBoxes.size == words.size)
+                    wordBoxes.map { it.asScreenRect() }.reduce(ScreenRect::union)
+                else bounds.asScreenRect()
+                add(ScreenOcrLine(line.text, textBounds))
 
                 // Keep counters next to buttons and skill titles visible.
-                val words = line.elements
                 if (words.size >= 2 && COUNTER.matches(words.last().text)) {
                     val label = words.dropLast(1)
                     val boxes = label.mapNotNull { it.boundingBox }
@@ -205,6 +217,25 @@ internal class ScreenFrameCapture(
                 }
             }
         }
+    }
+
+    // Sample just outside the lettering, not the white glyphs themselves.
+    // A handful of pixel reads avoids additional image copies.
+    private fun isLightBackground(bitmap: Bitmap, bounds: ScreenRect): Boolean {
+        val offset = (bounds.height / 8).coerceIn(2, 5)
+        var bright = 0
+        for (y in listOf(bounds.top - offset, bounds.bottom + offset)) {
+            for (part in 1..5) {
+                val x = bounds.left + bounds.width * part / 6
+                val pixel = bitmap.getPixel(
+                    x.coerceIn(0, bitmap.width - 1), y.coerceIn(0, bitmap.height - 1),
+                )
+                val luminance = Color.red(pixel) * 0.299 + Color.green(pixel) * 0.587 +
+                    Color.blue(pixel) * 0.114
+                if (luminance >= 150) bright++
+            }
+        }
+        return bright >= 8
     }
 
     private fun Rect.asScreenRect() = ScreenRect(left, top, right, bottom)
