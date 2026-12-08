@@ -45,7 +45,7 @@ jobs:
 
       - name: Build signed release APK
         run: >
-          ./gradlew assembleRelease
+          ./gradlew --no-configuration-cache assembleRelease
           -PappVersionName="${{ steps.version.outputs.name }}"
           -PappVersionCode="${{ steps.version.outputs.code }}"
         env:

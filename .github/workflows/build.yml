@@ -46,7 +46,7 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
           count="$(git rev-list --count HEAD)"
           code="$((100000 + count))"
-          ./gradlew assembleRelease -PappVersionCode="$code" -PappVersionName="1.0.$count"
+          ./gradlew --no-configuration-cache assembleRelease -PappVersionCode="$code" -PappVersionName="1.0.$count"
           bash .github/scripts/verify-apk.sh app/build/outputs/apk/release/app-release.apk
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
