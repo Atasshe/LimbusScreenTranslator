@@ -13,6 +13,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-java@v4
         with:
@@ -25,15 +27,19 @@ jobs:
         id: version
         run: |
           version="${GITHUB_REF_NAME#v}"
-          IFS='.' read -r major minor patch <<< "$version"
+          count="$(git rev-list --count HEAD)"
           echo "name=$version" >> "$GITHUB_OUTPUT"
-          echo "code=$((major * 10000 + ${minor:-0} * 100 + ${patch:-0}))" >> "$GITHUB_OUTPUT"
+          echo "code=$((100000 + count))" >> "$GITHUB_OUTPUT"
 
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest
 
       - name: Decode keystore
-        run: echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$KEYSTORE_BASE64"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/limbus-signing.p12"
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE }}
 
@@ -43,10 +49,17 @@ jobs:
           -PappVersionName="${{ steps.version.outputs.name }}"
           -PappVersionCode="${{ steps.version.outputs.code }}"
         env:
-          KEYSTORE_FILE: ${{ runner.temp }}/release.jks
+          KEYSTORE_FILE: ${{ runner.temp }}/limbus-signing.p12
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+
+      - name: Verify permanent signing certificate
+        run: bash .github/scripts/verify-apk.sh app/build/outputs/apk/release/app-release.apk
+
+      - name: Remove signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/limbus-signing.p12"
 
       - name: Rename APK
         run: cp app/build/outputs/apk/release/app-release.apk "LimbusScreenTranslator-${GITHUB_REF_NAME}.apk"

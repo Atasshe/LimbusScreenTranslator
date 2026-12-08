@@ -28,6 +28,14 @@ A movable Android overlay for reading localization packs while you play.
 - **Shared localization catalog** — use the same community localizations available in the desktop [Limbus Localization Manager](https://github.com/kimght/LimbusLocalizationManager).
 - **Separate from the game** — translations are displayed on top of *Limbus Company*; the app does not modify its files.
 
+## Fork builds and updates
+
+For this fork, use the **LimbusScreenTranslator** artifact from a successful [Build and test run](https://github.com/Atasshe/LimbusScreenTranslator/actions/workflows/build.yml) on main. These distribution APKs and future tagged releases use the same permanent signing certificate and an automatically increasing version code based on the commit count. Debug/test-only APKs do not use this certificate.
+
+If you previously installed a debug or upstream APK with a different signature, uninstall it once before installing the first signed fork APK. Uninstalling clears local app data. After migrating, install later signed APKs as updates to keep settings and downloaded packs.
+
+Maintainers: preserve the repository signing secrets (KEYSTORE, KEYSTORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD). Never rotate or delete them casually; GitHub does not return stored secret values. The public certificate fingerprint is pinned in the verification script.
+
 ## Installation
 
 Limbus Screen Translator requires **Android 9 or newer**.
